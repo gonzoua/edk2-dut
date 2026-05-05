@@ -81,6 +81,8 @@ FV = FVMAIN_COMPACT
 ################################################################################
 
 !include ArmVirtPkg/ArmVirtQemuFvMain.fdf.inc
+!include DynamicTablesPkg/DynamicTables.fdf.inc
+INF  ConfigurationManager/ConfigurationManagerDxe/ConfigurationManagerDxe.inf
 
 [FV.FVMAIN_COMPACT]
 FvAlignment        = 16
