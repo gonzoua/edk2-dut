@@ -19,12 +19,19 @@
 // DSDT table data generated from the aml file
 extern CHAR8  dsdt_aml_code[];
 
+#define REFERENCE_TOKEN(Field)                         \
+  (CM_OBJECT_TOKEN)((UINT8*)&TestCmRepositoryInfo +  \
+    OFFSET_OF (EDKII_PLATFORM_REPOSITORY_INFO, Field))
+
+#define PROXIMITY_DOMAIN_REFERENCE_TOKEN(Index) \
+    REFERENCE_TOKEN(ProximityDomainInfos[Index])
+
 /** The platform configuration repository information.
 */
 STATIC
-TEST_CM_PLATFORM_REPOSITORY_INFO TestCmRepositoryInfo = {
+TEST_CM_PLATFORM_REPOSITORY_INFO  TestCmRepositoryInfo = {
   /// Configuration Manager information
-  .CmInfo = { CONFIGURATION_MANAGER_REVISION, CFG_MGR_OEM_ID },
+  .CmInfo          = { CONFIGURATION_MANAGER_REVISION, CFG_MGR_OEM_ID },
 
   // ACPI Table List
   .CmAcpiTableList = {
@@ -54,7 +61,13 @@ TEST_CM_PLATFORM_REPOSITORY_INFO TestCmRepositoryInfo = {
       NULL,
       CFG_MGR_TABLE_ID
     },
-
+    // HMAT Table
+    {
+      EFI_ACPI_6_4_HETEROGENEOUS_MEMORY_ATTRIBUTE_TABLE_SIGNATURE,
+      EFI_ACPI_6_4_HETEROGENEOUS_MEMORY_ATTRIBUTE_TABLE_REVISION,
+      CREATE_STD_ACPI_TABLE_GEN_ID (EStdAcpiTableIdHmat),
+      NULL,
+    },
     // DSDT (OEM) Table
     {
       EFI_ACPI_6_2_DIFFERENTIATED_SYSTEM_DESCRIPTION_TABLE_SIGNATURE,
@@ -65,27 +78,130 @@ TEST_CM_PLATFORM_REPOSITORY_INFO TestCmRepositoryInfo = {
   },
 
   // Boot architecture information
-  .BootArchInfo = { EFI_ACPI_6_2_ARM_PSCI_COMPLIANT },        // BootArchFlags
+  .BootArchInfo    = { EFI_ACPI_6_2_ARM_PSCI_COMPLIANT },// BootArchFlags
 
   // Power management profile information
-  .PmProfileInfo = { EFI_ACPI_6_2_PM_PROFILE_ENTERPRISE_SERVER }, // PowerManagement Profile
+  .PmProfileInfo   = { EFI_ACPI_6_2_PM_PROFILE_ENTERPRISE_SERVER },// PowerManagement Profile
 };
+
+STATIC
+EFI_STATUS
+AddLatencyInfoEntry (
+  TEST_CM_PLATFORM_REPOSITORY_INFO  *PlatformRepo,
+  UINTN                             InitiatorDomain,
+  UINTN                             TargetDomain,
+  UINT64                            Value
+  )
+{
+  UINTN  Count;
+
+  Count = PlatformRepo->MemoryLatenciesCount;
+  ASSERT (Count < ARRAY_SIZE (PlatformRepo->MemoryLatencies));
+  if (Count >= ARRAY_SIZE (PlatformRepo->MemoryLatencies)) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  PlatformRepo->MemoryLatencies[Count].FirstDomainToken  = PROXIMITY_DOMAIN_REFERENCE_TOKEN (InitiatorDomain);
+  PlatformRepo->MemoryLatencies[Count].SecondDomainToken = PROXIMITY_DOMAIN_REFERENCE_TOKEN (TargetDomain);
+  PlatformRepo->MemoryLatencies[Count].Relation          = Value;
+
+  PlatformRepo->MemoryLatenciesCount++;
+
+  return EFI_SUCCESS;
+}
+
+STATIC
+EFI_STATUS
+AddBandwidthInfoEntry (
+  TEST_CM_PLATFORM_REPOSITORY_INFO  *PlatformRepo,
+  UINTN                             InitiatorDomain,
+  UINTN                             TargetDomain,
+  UINT64                            Value
+  )
+{
+  UINTN  Count;
+
+  Count = PlatformRepo->MemoryBwsCount;
+  ASSERT (Count < ARRAY_SIZE (PlatformRepo->MemoryBws));
+  if (Count >= ARRAY_SIZE (PlatformRepo->MemoryBws)) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  PlatformRepo->MemoryBws[Count].FirstDomainToken  = PROXIMITY_DOMAIN_REFERENCE_TOKEN (InitiatorDomain);
+  PlatformRepo->MemoryBws[Count].SecondDomainToken = PROXIMITY_DOMAIN_REFERENCE_TOKEN (TargetDomain);
+  PlatformRepo->MemoryBws[Count].Relation          = Value;
+
+  PlatformRepo->MemoryBwsCount++;
+
+  return EFI_SUCCESS;
+}
+
+STATIC
+VOID
+PopulateRepository (
+  )
+{
+  UINTN                              Index;
+  TEST_CM_PLATFORM_REPOSITORY_INFO   *PlatformRepo;
+  CM_ARCH_COMMON_MEMORY_LAT_BW_INFO  *LatInfo;
+  CM_ARCH_COMMON_MEMORY_LAT_BW_INFO  *BwInfo;
+
+  PlatformRepo = &TestCmRepositoryInfo;
+
+  for (Index = 0; Index < PLAT_PROXIMITY_DOMAINS; Index++) {
+    PlatformRepo->ProximityDomainAttrs[Index].Flags                 = 0;
+    PlatformRepo->ProximityDomainAttrs[Index].MemoryProximityDomain =
+      REFERENCE_TOKEN (ProximityDomainInfos[Index]);
+    PlatformRepo->ProximityDomainAttrs[Index].InitiatorProximityDomain = CM_NULL_TOKEN;
+    // Use offset to identify cases where index erroneously used as an DomainId
+    PlatformRepo->ProximityDomainInfos[Index].DomainId                 = 10 + Index;
+  }
+
+  // Setup main memory access latency info
+  LatInfo                        = &PlatformRepo->MemoryLatBwInfos[MemoryLatBwAccessLatency];
+  LatInfo->Flags                 = EFI_ACPI_6_4_HMAT_MEMORY_HIERARCHY_MEMORY;
+  LatInfo->DataType              = EFI_ACPI_6_4_HMAT_SSLBI_DATA_TYPE_ACCESS_LATENCY;
+  LatInfo->EntryBaseUnit         = 1000;
+  LatInfo->RelativeDistanceArray = REFERENCE_TOKEN (MemoryLatencies);
+
+  // Setup latencies data, just some bogus numbers
+  AddLatencyInfoEntry (PlatformRepo, ProximityDomainNuma0, ProximityDomainNuma0, 10);
+  AddLatencyInfoEntry (PlatformRepo, ProximityDomainNuma1, ProximityDomainNuma1, 10);
+  AddLatencyInfoEntry (PlatformRepo, ProximityDomainNuma0, ProximityDomainNuma1, 100);
+  AddLatencyInfoEntry (PlatformRepo, ProximityDomainNuma1, ProximityDomainNuma0, 100);
+  AddLatencyInfoEntry (PlatformRepo, ProximityDomainNuma0, ProximityDomainCxl, 10000);
+  AddLatencyInfoEntry (PlatformRepo, ProximityDomainNuma1, ProximityDomainCxl, 10000);
+
+  // Setup main memory access bandwidth info
+  BwInfo                        = &PlatformRepo->MemoryLatBwInfos[MemoryLatBwAccessBandwidth];
+  BwInfo->Flags                 = EFI_ACPI_6_4_HMAT_MEMORY_HIERARCHY_MEMORY;
+  BwInfo->DataType              = EFI_ACPI_6_4_HMAT_SSLBI_DATA_TYPE_ACCESS_BANDWIDTH;
+  BwInfo->EntryBaseUnit         = 1000;
+  BwInfo->RelativeDistanceArray = REFERENCE_TOKEN (MemoryBws);
+
+  AddBandwidthInfoEntry (PlatformRepo, ProximityDomainNuma0, ProximityDomainNuma0, 60000);
+  AddBandwidthInfoEntry (PlatformRepo, ProximityDomainNuma1, ProximityDomainNuma1, 60000);
+  AddBandwidthInfoEntry (PlatformRepo, ProximityDomainNuma0, ProximityDomainNuma1, 500);
+  AddBandwidthInfoEntry (PlatformRepo, ProximityDomainNuma1, ProximityDomainNuma0, 500);
+  AddBandwidthInfoEntry (PlatformRepo, ProximityDomainNuma0, ProximityDomainCxl, 10);
+  AddBandwidthInfoEntry (PlatformRepo, ProximityDomainNuma1, ProximityDomainCxl, 10);
+}
 
 STATIC
 EFI_STATUS
 EFIAPI
 HandleCmObject (
   IN  CONST CM_OBJECT_ID                CmObjectId,
-  IN        VOID                *       Object,
+  IN        VOID                        *Object,
   IN  CONST UINTN                       ObjectSize,
   IN  CONST UINTN                       ObjectCount,
-  IN  OUT   CM_OBJ_DESCRIPTOR   * CONST CmObjectDesc
+  IN  OUT   CM_OBJ_DESCRIPTOR   *CONST  CmObjectDesc
   )
 {
   CmObjectDesc->ObjectId = CmObjectId;
-  CmObjectDesc->Size = ObjectSize;
-  CmObjectDesc->Data = (VOID*)Object;
-  CmObjectDesc->Count = ObjectCount;
+  CmObjectDesc->Size     = ObjectSize;
+  CmObjectDesc->Data     = (VOID *)Object;
+  CmObjectDesc->Count    = ObjectCount;
   DEBUG ((
     DEBUG_INFO,
     "INFO: CmObjectId = %x, Ptr = 0x%p, Size = %d, Count = %d\n",
@@ -100,23 +216,24 @@ HandleCmObject (
 EFI_STATUS
 EFIAPI
 HandleCmObjectRefByToken (
-  IN  CONST EDKII_CONFIGURATION_MANAGER_PROTOCOL  * CONST This,
+  IN  CONST EDKII_CONFIGURATION_MANAGER_PROTOCOL  *CONST  This,
   IN  CONST CM_OBJECT_ID                                  CmObjectId,
-  IN        VOID                                  *       Object,
+  IN        VOID                                          *Object,
   IN  CONST UINTN                                         ObjectSize,
   IN  CONST UINTN                                         ObjectCount,
   IN  CONST CM_OBJECT_TOKEN                               Token,
   IN  CONST CM_OBJECT_HANDLER_PROC                        HandlerProc,
-  IN  OUT   CM_OBJ_DESCRIPTOR                     * CONST CmObjectDesc
+  IN  OUT   CM_OBJ_DESCRIPTOR                     *CONST  CmObjectDesc
   )
 {
   EFI_STATUS  Status;
+
   CmObjectDesc->ObjectId = CmObjectId;
   if (Token == CM_NULL_TOKEN) {
-    CmObjectDesc->Size = ObjectSize;
-    CmObjectDesc->Data = (VOID*)Object;
+    CmObjectDesc->Size  = ObjectSize;
+    CmObjectDesc->Data  = (VOID *)Object;
     CmObjectDesc->Count = ObjectCount;
-    Status = EFI_SUCCESS;
+    Status              = EFI_SUCCESS;
   } else {
     Status = HandlerProc (This, CmObjectId, Token, CmObjectDesc);
   }
@@ -124,7 +241,7 @@ HandleCmObjectRefByToken (
   DEBUG ((
     DEBUG_INFO,
     "INFO: Token = 0x%p, CmObjectId = %x, Ptr = 0x%p, Size = %d, Count = %d\n",
-    (VOID*)Token,
+    (VOID *)Token,
     CmObjectId,
     CmObjectDesc->Data,
     CmObjectDesc->Size,
@@ -135,14 +252,91 @@ HandleCmObjectRefByToken (
 
 EFI_STATUS
 EFIAPI
-GetGicCInfo (
-    IN  CONST EDKII_CONFIGURATION_MANAGER_PROTOCOL  * CONST This,
-    IN  CONST CM_OBJECT_ID                                  CmObjectId,
-    IN  CONST CM_OBJECT_TOKEN                               Token,
-    IN  OUT   CM_OBJ_DESCRIPTOR                     * CONST CmObject
-    )
+GetProximityDomainInfo (
+  IN  CONST EDKII_CONFIGURATION_MANAGER_PROTOCOL  *CONST  This,
+  IN  CONST CM_OBJECT_ID                                  CmObjectId,
+  IN  CONST CM_OBJECT_TOKEN                               Token,
+  IN  OUT   CM_OBJ_DESCRIPTOR                     *CONST  CmObject
+  )
 {
-  TEST_CM_PLATFORM_REPOSITORY_INFO  * PlatformRepo;
+  TEST_CM_PLATFORM_REPOSITORY_INFO  *PlatformRepo;
+  UINTN                             Index;
+
+  if ((This == NULL) || (CmObject == NULL)) {
+    ASSERT (This != NULL);
+    ASSERT (CmObject != NULL);
+    return EFI_INVALID_PARAMETER;
+  }
+
+  PlatformRepo = This->PlatRepoInfo;
+
+  for (Index = 0; Index < ARRAY_SIZE (PlatformRepo->ProximityDomainInfos); Index++) {
+    if (Token != REFERENCE_TOKEN (ProximityDomainInfos[Index])) {
+      continue;
+    }
+
+    CmObject->ObjectId = CmObjectId;
+    CmObject->Size     = sizeof (PlatformRepo->ProximityDomainInfos[0]);
+    CmObject->Data     = (VOID *)&PlatformRepo->ProximityDomainInfos[Index];
+    CmObject->Count    = 1;
+    return EFI_SUCCESS;
+  }
+
+  return EFI_NOT_FOUND;
+}
+
+EFI_STATUS
+EFIAPI
+GetProximityDomainRelationInfo (
+  IN  CONST EDKII_CONFIGURATION_MANAGER_PROTOCOL  *CONST  This,
+  IN  CONST CM_OBJECT_ID                                  CmObjectId,
+  IN  CONST CM_OBJECT_TOKEN                               Token,
+  IN  OUT   CM_OBJ_DESCRIPTOR                     *CONST  CmObject
+  )
+{
+  TEST_CM_PLATFORM_REPOSITORY_INFO  *PlatformRepo;
+
+  if ((This == NULL) || (CmObject == NULL)) {
+    ASSERT (This != NULL);
+    ASSERT (CmObject != NULL);
+    return EFI_INVALID_PARAMETER;
+  }
+
+  if (Token == CM_NULL_TOKEN) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  PlatformRepo = This->PlatRepoInfo;
+
+  CmObject->ObjectId = CmObjectId;
+
+  if (Token == REFERENCE_TOKEN (MemoryLatencies)) {
+    CmObject->Size  = sizeof (PlatformRepo->MemoryLatencies[0]) * PlatformRepo->MemoryLatenciesCount;
+    CmObject->Data  = (VOID *)&PlatformRepo->MemoryLatencies;
+    CmObject->Count = PlatformRepo->MemoryLatenciesCount;
+    return EFI_SUCCESS;
+  }
+
+  if (Token == REFERENCE_TOKEN (MemoryBws)) {
+    CmObject->Size  = sizeof (PlatformRepo->MemoryBws[0]) * PlatformRepo->MemoryBwsCount;
+    CmObject->Data  = (VOID *)&PlatformRepo->MemoryBws;
+    CmObject->Count = PlatformRepo->MemoryBwsCount;
+    return EFI_SUCCESS;
+  }
+
+  return EFI_NOT_FOUND;
+}
+
+EFI_STATUS
+EFIAPI
+GetGicCInfo (
+  IN  CONST EDKII_CONFIGURATION_MANAGER_PROTOCOL  *CONST  This,
+  IN  CONST CM_OBJECT_ID                                  CmObjectId,
+  IN  CONST CM_OBJECT_TOKEN                               Token,
+  IN  OUT   CM_OBJ_DESCRIPTOR                     *CONST  CmObject
+  )
+{
+  TEST_CM_PLATFORM_REPOSITORY_INFO  *PlatformRepo;
 
   if ((This == NULL) || (CmObject == NULL)) {
     ASSERT (This != NULL);
@@ -157,9 +351,9 @@ GetGicCInfo (
   }
 
   CmObject->ObjectId = CmObjectId;
-  CmObject->Size = sizeof (PlatformRepo->GicCInfo);
-  CmObject->Data = (VOID*)&PlatformRepo->GicCInfo;
-  CmObject->Count = ARRAY_SIZE (PlatformRepo->GicCInfo);
+  CmObject->Size     = sizeof (PlatformRepo->GicCInfo);
+  CmObject->Data     = (VOID *)&PlatformRepo->GicCInfo;
+  CmObject->Count    = ARRAY_SIZE (PlatformRepo->GicCInfo);
 
   return EFI_SUCCESS;
 }
@@ -167,14 +361,14 @@ GetGicCInfo (
 EFI_STATUS
 EFIAPI
 GetStandardNameSpaceObject (
-  IN  CONST EDKII_CONFIGURATION_MANAGER_PROTOCOL  * CONST This,
+  IN  CONST EDKII_CONFIGURATION_MANAGER_PROTOCOL  *CONST  This,
   IN  CONST CM_OBJECT_ID                                  CmObjectId,
   IN  CONST CM_OBJECT_TOKEN                               Token OPTIONAL,
-  IN  OUT   CM_OBJ_DESCRIPTOR                     * CONST CmObject
+  IN  OUT   CM_OBJ_DESCRIPTOR                     *CONST  CmObject
   )
 {
-  EFI_STATUS                      Status;
-  TEST_CM_PLATFORM_REPOSITORY_INFO  * PlatformRepo;
+  EFI_STATUS                        Status;
+  TEST_CM_PLATFORM_REPOSITORY_INFO  *PlatformRepo;
 
   Status = EFI_SUCCESS;
   if ((This == NULL) || (CmObject == NULL)) {
@@ -182,28 +376,30 @@ GetStandardNameSpaceObject (
     ASSERT (CmObject != NULL);
     return EFI_INVALID_PARAMETER;
   }
+
   PlatformRepo = This->PlatRepoInfo;
 
   switch (GET_CM_OBJECT_ID (CmObjectId)) {
     case EStdObjCfgMgrInfo:
       Status = HandleCmObject (
-                CmObjectId,
-                &PlatformRepo->CmInfo,
-                sizeof (PlatformRepo->CmInfo),
-                1,
-                CmObject
-                );
+                 CmObjectId,
+                 &PlatformRepo->CmInfo,
+                 sizeof (PlatformRepo->CmInfo),
+                 1,
+                 CmObject
+                 );
       break;
     case EStdObjAcpiTableList:
       Status = HandleCmObject (
-                CmObjectId,
-                &PlatformRepo->CmAcpiTableList,
-                sizeof (PlatformRepo->CmAcpiTableList),
-                ARRAY_SIZE (PlatformRepo->CmAcpiTableList),
-                CmObject
-                );
+                 CmObjectId,
+                 &PlatformRepo->CmAcpiTableList,
+                 sizeof (PlatformRepo->CmAcpiTableList),
+                 ARRAY_SIZE (PlatformRepo->CmAcpiTableList),
+                 CmObject
+                 );
       break;
-    default: {
+    default:
+    {
       Status = EFI_NOT_FOUND;
       DEBUG ((
         DEBUG_ERROR,
@@ -249,6 +445,44 @@ GetArchCommonNameSpaceObject (
                  CmObject
                  );
       break;
+    case EArchCommonObjProximityDomainInfo:
+      Status = HandleCmObjectRefByToken (
+                 This,
+                 CmObjectId,
+                 PlatformRepo->ProximityDomainInfos,
+                 sizeof (PlatformRepo->ProximityDomainInfos),
+                 ARRAY_SIZE (PlatformRepo->ProximityDomainInfos),
+                 Token,
+                 GetProximityDomainInfo,
+                 CmObject
+                 );
+      break;
+    case EArchCommonObjMemoryProximityDomainAttrInfo:
+      Status = HandleCmObject (
+                 CmObjectId,
+                 &PlatformRepo->ProximityDomainAttrs,
+                 sizeof (PlatformRepo->ProximityDomainAttrs),
+                 ARRAY_SIZE (PlatformRepo->ProximityDomainAttrs),
+                 CmObject
+                 );
+      break;
+    case EArchCommonObjMemoryLatBwInfo:
+      Status = HandleCmObject (
+                 CmObjectId,
+                 &PlatformRepo->MemoryLatBwInfos,
+                 sizeof (PlatformRepo->MemoryLatBwInfos),
+                 ARRAY_SIZE (PlatformRepo->MemoryLatBwInfos),
+                 CmObject
+                 );
+      break;
+    case EArchCommonObjProximityDomainRelationInfo:
+      Status = GetProximityDomainRelationInfo (
+                 This,
+                 CmObjectId,
+                 Token,
+                 CmObject
+                 );
+      break;
 
     default:
     {
@@ -269,14 +503,14 @@ GetArchCommonNameSpaceObject (
 EFI_STATUS
 EFIAPI
 GetArmNameSpaceObject (
-  IN  CONST EDKII_CONFIGURATION_MANAGER_PROTOCOL  * CONST This,
+  IN  CONST EDKII_CONFIGURATION_MANAGER_PROTOCOL  *CONST  This,
   IN  CONST CM_OBJECT_ID                                  CmObjectId,
   IN  CONST CM_OBJECT_TOKEN                               Token OPTIONAL,
-  IN  OUT   CM_OBJ_DESCRIPTOR                     * CONST CmObject
+  IN  OUT   CM_OBJ_DESCRIPTOR                     *CONST  CmObject
   )
 {
   EFI_STATUS                        Status;
-  TEST_CM_PLATFORM_REPOSITORY_INFO    * PlatformRepo;
+  TEST_CM_PLATFORM_REPOSITORY_INFO  *PlatformRepo;
 
   Status = EFI_SUCCESS;
   if ((This == NULL) || (CmObject == NULL)) {
@@ -284,6 +518,7 @@ GetArmNameSpaceObject (
     ASSERT (CmObject != NULL);
     return EFI_INVALID_PARAMETER;
   }
+
   PlatformRepo = This->PlatRepoInfo;
 
   switch (GET_CM_OBJECT_ID (CmObjectId)) {
@@ -307,7 +542,7 @@ GetArmNameSpaceObject (
                  );
       break;
 
-#if 0
+ #if 0
     case EArmObjPlatformGenericWatchdogInfo:
       Status = HandleCmObject (
                  CmObjectId,
@@ -341,7 +576,7 @@ GetArmNameSpaceObject (
                  );
       break;
 
-#endif
+ #endif
     case EArmObjGicCInfo:
       Status = HandleCmObjectRefByToken (
                  This,
@@ -365,7 +600,7 @@ GetArmNameSpaceObject (
                  );
       break;
 
-#if 0
+ #if 0
     case EArmObjGicRedistributorInfo:
       Status = HandleCmObject (
                  CmObjectId,
@@ -375,7 +610,7 @@ GetArmNameSpaceObject (
                  CmObject
                  );
       break;
-#endif
+ #endif
 
     case EArmObjGicItsInfo:
       Status = HandleCmObject (
@@ -387,7 +622,7 @@ GetArmNameSpaceObject (
                  );
       break;
 
-#if 0
+ #if 0
     case EArmObjSerialConsolePortInfo:
       Status = HandleCmObject (
                  CmObjectId,
@@ -409,10 +644,11 @@ GetArmNameSpaceObject (
                  GetPciConfigInfo,
                  CmObject
                  );
-#endif
+ #endif
       break;
 
-    default: {
+    default:
+    {
       Status = EFI_NOT_FOUND;
       DEBUG ((
         DEBUG_INFO,
@@ -422,7 +658,7 @@ GetArmNameSpaceObject (
         ));
       break;
     }
-  }//switch
+  }// switch
 
   return Status;
 }
@@ -430,10 +666,10 @@ GetArmNameSpaceObject (
 EFI_STATUS
 EFIAPI
 TestCmGetObject (
-  IN  CONST EDKII_CONFIGURATION_MANAGER_PROTOCOL  * CONST This,
+  IN  CONST EDKII_CONFIGURATION_MANAGER_PROTOCOL  *CONST  This,
   IN  CONST CM_OBJECT_ID                                  CmObjectId,
   IN  CONST CM_OBJECT_TOKEN                               Token OPTIONAL,
-  IN  OUT   CM_OBJ_DESCRIPTOR                     * CONST CmObject
+  IN  OUT   CM_OBJ_DESCRIPTOR                     *CONST  CmObject
   )
 {
   EFI_STATUS  Status;
@@ -457,7 +693,8 @@ TestCmGetObject (
     case EObjNameSpaceOem:
       Status = EFI_NOT_FOUND;
       break;
-    default: {
+    default:
+    {
       Status = EFI_INVALID_PARAMETER;
       DEBUG ((
         DEBUG_ERROR,
@@ -475,10 +712,10 @@ TestCmGetObject (
 EFI_STATUS
 EFIAPI
 TestCmSetObject (
-  IN  CONST EDKII_CONFIGURATION_MANAGER_PROTOCOL  * CONST This,
+  IN  CONST EDKII_CONFIGURATION_MANAGER_PROTOCOL  *CONST  This,
   IN  CONST CM_OBJECT_ID                                  CmObjectId,
   IN  CONST CM_OBJECT_TOKEN                               Token OPTIONAL,
-  IN        CM_OBJ_DESCRIPTOR                     * CONST CmObject
+  IN        CM_OBJ_DESCRIPTOR                     *CONST  CmObject
   )
 {
   return EFI_UNSUPPORTED;
@@ -488,7 +725,7 @@ TestCmSetObject (
 */
 STATIC
 CONST
-EDKII_CONFIGURATION_MANAGER_PROTOCOL FslConfigManagerProtocol = {
+EDKII_CONFIGURATION_MANAGER_PROTOCOL  FslConfigManagerProtocol = {
   CREATE_REVISION (1, 0),
   TestCmGetObject,
   TestCmSetObject,
@@ -509,17 +746,19 @@ EDKII_CONFIGURATION_MANAGER_PROTOCOL FslConfigManagerProtocol = {
 EFI_STATUS
 EFIAPI
 ConfigurationManagerDxeInitialize (
-  IN EFI_HANDLE          ImageHandle,
-  IN EFI_SYSTEM_TABLE  * SystemTable
+  IN EFI_HANDLE        ImageHandle,
+  IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
   EFI_STATUS  Status;
+
+  PopulateRepository ();
 
   Status = gBS->InstallProtocolInterface (
                   &ImageHandle,
                   &gEdkiiConfigurationManagerProtocolGuid,
                   EFI_NATIVE_INTERFACE,
-                  (VOID*)&FslConfigManagerProtocol
+                  (VOID *)&FslConfigManagerProtocol
                   );
   if (EFI_ERROR (Status)) {
     DEBUG ((
