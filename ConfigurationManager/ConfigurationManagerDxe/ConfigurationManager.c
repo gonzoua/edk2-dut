@@ -68,6 +68,14 @@ TEST_CM_PLATFORM_REPOSITORY_INFO  TestCmRepositoryInfo = {
       CREATE_STD_ACPI_TABLE_GEN_ID (EStdAcpiTableIdHmat),
       NULL,
     },
+    // SSDT PCIe Table
+    {
+      EFI_ACPI_6_3_SECONDARY_SYSTEM_DESCRIPTION_TABLE_SIGNATURE,
+      EFI_ACPI_6_3_SECONDARY_SYSTEM_DESCRIPTION_TABLE_REVISION,
+      CREATE_STD_ACPI_TABLE_GEN_ID (EStdAcpiTableIdSsdtPciExpress),
+      NULL,
+      CFG_MGR_TABLE_ID
+    },
     // DSDT (OEM) Table
     {
       EFI_ACPI_6_2_DIFFERENTIATED_SYSTEM_DESCRIPTION_TABLE_SIGNATURE,
@@ -185,6 +193,35 @@ PopulateRepository (
   AddBandwidthInfoEntry (PlatformRepo, ProximityDomainNuma1, ProximityDomainNuma0, 500);
   AddBandwidthInfoEntry (PlatformRepo, ProximityDomainNuma0, ProximityDomainCxl, 10);
   AddBandwidthInfoEntry (PlatformRepo, ProximityDomainNuma1, ProximityDomainCxl, 10);
+
+  // Setup PCIe root complexes:
+  //   PCI0 -> ProximityDomainNuma0 (DomainId = 10)
+  //   PCI1 -> ProximityDomainNuma1 (DomainId = 11)
+  //   PCI2 -> CM_NULL_TOKEN (no _PXM emitted)
+  for (Index = 0; Index < PLAT_PCI_SEGMENTS; Index++) {
+    PlatformRepo->PciAddressMapInfo[Index].SpaceCode   = 2; // PCI_SS_M32
+    PlatformRepo->PciAddressMapInfo[Index].PciAddress  = 0x10000000ULL + (Index * 0x10000000ULL);
+    PlatformRepo->PciAddressMapInfo[Index].CpuAddress  = 0x10000000ULL + (Index * 0x10000000ULL);
+    PlatformRepo->PciAddressMapInfo[Index].AddressSize = 0x10000000ULL;
+
+    PlatformRepo->PciAddressMapRef[Index].ReferenceToken =
+      REFERENCE_TOKEN (PciAddressMapInfo[Index]);
+
+    PlatformRepo->PciConfigInfo[Index].BaseAddress           = 0x4000000000ULL + (Index * 0x10000000ULL);
+    PlatformRepo->PciConfigInfo[Index].PciSegmentGroupNumber = (UINT16)Index;
+    PlatformRepo->PciConfigInfo[Index].StartBusNumber        = 0;
+    PlatformRepo->PciConfigInfo[Index].EndBusNumber          = 0xFF;
+    PlatformRepo->PciConfigInfo[Index].AddressMapToken       =
+      REFERENCE_TOKEN (PciAddressMapRef[Index]);
+    PlatformRepo->PciConfigInfo[Index].InterruptMapToken     = CM_NULL_TOKEN;
+    PlatformRepo->PciConfigInfo[Index].RootPortInfoToken     = CM_NULL_TOKEN;
+  }
+
+  PlatformRepo->PciConfigInfo[0].ProximityDomainToken =
+    PROXIMITY_DOMAIN_REFERENCE_TOKEN (ProximityDomainNuma0);
+  PlatformRepo->PciConfigInfo[1].ProximityDomainToken =
+    PROXIMITY_DOMAIN_REFERENCE_TOKEN (ProximityDomainNuma1);
+  PlatformRepo->PciConfigInfo[2].ProximityDomainToken = CM_NULL_TOKEN;
 }
 
 STATIC
@@ -321,6 +358,76 @@ GetProximityDomainRelationInfo (
     CmObject->Size  = sizeof (PlatformRepo->MemoryBws[0]) * PlatformRepo->MemoryBwsCount;
     CmObject->Data  = (VOID *)&PlatformRepo->MemoryBws;
     CmObject->Count = PlatformRepo->MemoryBwsCount;
+    return EFI_SUCCESS;
+  }
+
+  return EFI_NOT_FOUND;
+}
+
+EFI_STATUS
+EFIAPI
+GetPciAddressMapRef (
+  IN  CONST EDKII_CONFIGURATION_MANAGER_PROTOCOL  *CONST  This,
+  IN  CONST CM_OBJECT_ID                                  CmObjectId,
+  IN  CONST CM_OBJECT_TOKEN                               Token,
+  IN  OUT   CM_OBJ_DESCRIPTOR                     *CONST  CmObject
+  )
+{
+  TEST_CM_PLATFORM_REPOSITORY_INFO  *PlatformRepo;
+  UINTN                             Index;
+
+  if ((This == NULL) || (CmObject == NULL)) {
+    ASSERT (This != NULL);
+    ASSERT (CmObject != NULL);
+    return EFI_INVALID_PARAMETER;
+  }
+
+  PlatformRepo = This->PlatRepoInfo;
+
+  for (Index = 0; Index < ARRAY_SIZE (PlatformRepo->PciAddressMapRef); Index++) {
+    if (Token != REFERENCE_TOKEN (PciAddressMapRef[Index])) {
+      continue;
+    }
+
+    CmObject->ObjectId = CmObjectId;
+    CmObject->Size     = sizeof (PlatformRepo->PciAddressMapRef[0]);
+    CmObject->Data     = (VOID *)&PlatformRepo->PciAddressMapRef[Index];
+    CmObject->Count    = 1;
+    return EFI_SUCCESS;
+  }
+
+  return EFI_NOT_FOUND;
+}
+
+EFI_STATUS
+EFIAPI
+GetPciAddressMapInfo (
+  IN  CONST EDKII_CONFIGURATION_MANAGER_PROTOCOL  *CONST  This,
+  IN  CONST CM_OBJECT_ID                                  CmObjectId,
+  IN  CONST CM_OBJECT_TOKEN                               Token,
+  IN  OUT   CM_OBJ_DESCRIPTOR                     *CONST  CmObject
+  )
+{
+  TEST_CM_PLATFORM_REPOSITORY_INFO  *PlatformRepo;
+  UINTN                             Index;
+
+  if ((This == NULL) || (CmObject == NULL)) {
+    ASSERT (This != NULL);
+    ASSERT (CmObject != NULL);
+    return EFI_INVALID_PARAMETER;
+  }
+
+  PlatformRepo = This->PlatRepoInfo;
+
+  for (Index = 0; Index < ARRAY_SIZE (PlatformRepo->PciAddressMapInfo); Index++) {
+    if (Token != REFERENCE_TOKEN (PciAddressMapInfo[Index])) {
+      continue;
+    }
+
+    CmObject->ObjectId = CmObjectId;
+    CmObject->Size     = sizeof (PlatformRepo->PciAddressMapInfo[0]);
+    CmObject->Data     = (VOID *)&PlatformRepo->PciAddressMapInfo[Index];
+    CmObject->Count    = 1;
     return EFI_SUCCESS;
   }
 
@@ -477,6 +584,31 @@ GetArchCommonNameSpaceObject (
       break;
     case EArchCommonObjProximityDomainRelationInfo:
       Status = GetProximityDomainRelationInfo (
+                 This,
+                 CmObjectId,
+                 Token,
+                 CmObject
+                 );
+      break;
+    case EArchCommonObjPciConfigSpaceInfo:
+      Status = HandleCmObject (
+                 CmObjectId,
+                 PlatformRepo->PciConfigInfo,
+                 sizeof (PlatformRepo->PciConfigInfo),
+                 ARRAY_SIZE (PlatformRepo->PciConfigInfo),
+                 CmObject
+                 );
+      break;
+    case EArchCommonObjCmRef:
+      Status = GetPciAddressMapRef (
+                 This,
+                 CmObjectId,
+                 Token,
+                 CmObject
+                 );
+      break;
+    case EArchCommonObjPciAddressMapInfo:
+      Status = GetPciAddressMapInfo (
                  This,
                  CmObjectId,
                  Token,

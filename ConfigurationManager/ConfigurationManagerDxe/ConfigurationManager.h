@@ -31,7 +31,9 @@ typedef EFI_STATUS (*CM_OBJECT_HANDLER_PROC) (
 
 /** The number of ACPI tables to install
 */
-#define PLAT_ACPI_TABLE_COUNT  5
+#define PLAT_ACPI_TABLE_COUNT  6
+
+#define PLAT_PCI_SEGMENTS  3
 
 // Two NUMA domains with CPU/memory + CXL
 typedef enum {
@@ -98,6 +100,11 @@ typedef struct PlatformRepositoryInfo {
   CM_ARCH_COMMON_PROXIMITY_DOMAIN_RELATION_INFO       MemoryLatencies[PLAT_PROXIMITY_DOMAINS * PLAT_PROXIMITY_DOMAINS];
   UINTN                                               MemoryBwsCount;
   CM_ARCH_COMMON_PROXIMITY_DOMAIN_RELATION_INFO       MemoryBws[PLAT_PROXIMITY_DOMAINS * PLAT_PROXIMITY_DOMAINS];
+
+  // PCIe Configuration Space and Address Maps
+  CM_ARCH_COMMON_PCI_CONFIG_SPACE_INFO                PciConfigInfo[PLAT_PCI_SEGMENTS];
+  CM_ARCH_COMMON_PCI_ADDRESS_MAP_INFO                 PciAddressMapInfo[PLAT_PCI_SEGMENTS];
+  CM_ARCH_COMMON_OBJ_REF                              PciAddressMapRef[PLAT_PCI_SEGMENTS];
 } TEST_CM_PLATFORM_REPOSITORY_INFO;
 
 #endif // CONFIGURATION_MANAGER_H
