@@ -52,6 +52,7 @@
   # Development helpers
   #
   DEFINE ACPIVIEW_ENABLE         = TRUE
+  DEFINE CXL_OSC_CONTROL_MASK    = 0x00
 
   #
   # Defines for _SUPPORTED values, allowing to identify supported features.
@@ -223,6 +224,12 @@
 
   # System Memory Size -- 128 MB initially, actual size will be fetched from DT
   gArmTokenSpaceGuid.PcdSystemMemorySize|0x8000000
+
+  # CXL _OSC Control Field (CDW5) bitmask for CXL host bridges (ACPI0016).
+  # Defaults to 0x00 (firmware-first error handling) to exercise patching
+  # \_OSC.CMSK away from the template default (0x01); override with
+  # -D CXL_OSC_CONTROL_MASK=0x01 to grant OS CXL error reporting control.
+  gEdkiiDynamicTablesPkgTokenSpaceGuid.PcdCxlOscControlMask|$(CXL_OSC_CONTROL_MASK)
 
 [PcdsFixedAtBuild.AARCH64]
   # Clearing BIT0 in this PCD prevents installing a 32-bit SMBIOS entry point,

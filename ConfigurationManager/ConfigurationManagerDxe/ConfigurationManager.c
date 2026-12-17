@@ -26,6 +26,9 @@ extern CHAR8  dsdt_aml_code[];
 #define PROXIMITY_DOMAIN_REFERENCE_TOKEN(Index) \
     REFERENCE_TOKEN(ProximityDomainInfos[Index])
 
+#define CXL_HOST_BRIDGE_REFERENCE_TOKEN(Index) \
+    REFERENCE_TOKEN(CxlHostBridgeInfo[Index])
+
 /** The platform configuration repository information.
 */
 STATIC
@@ -67,6 +70,14 @@ TEST_CM_PLATFORM_REPOSITORY_INFO  TestCmRepositoryInfo = {
       EFI_ACPI_6_4_HETEROGENEOUS_MEMORY_ATTRIBUTE_TABLE_REVISION,
       CREATE_STD_ACPI_TABLE_GEN_ID (EStdAcpiTableIdHmat),
       NULL,
+    },
+    // CEDT Table
+    {
+      EFI_ACPI_6_4_CXL_EARLY_DISCOVERY_TABLE_SIGNATURE,
+      EFI_ACPI_6_4_CEDT_CXL_EARLY_DISCOVERY_TABLE_REVISION_01,
+      CREATE_STD_ACPI_TABLE_GEN_ID (EStdAcpiTableIdCedt),
+      NULL,
+      CFG_MGR_TABLE_ID
     },
     // SSDT PCIe Table
     {
@@ -194,10 +205,39 @@ PopulateRepository (
   AddBandwidthInfoEntry (PlatformRepo, ProximityDomainNuma0, ProximityDomainCxl, 10);
   AddBandwidthInfoEntry (PlatformRepo, ProximityDomainNuma1, ProximityDomainCxl, 10);
 
-  // Setup PCIe root complexes:
-  //   PCI0 -> ProximityDomainNuma0 (DomainId = 10)
-  //   PCI1 -> ProximityDomainNuma1 (DomainId = 11)
-  //   PCI2 -> CM_NULL_TOKEN (no _PXM emitted)
+  // Setup CXL host bridges (CEDT CHBS) and fixed memory window (CEDT CFMWS):
+  //   CxlHostBridgeInfo[0] -> UID 0x10 (associated with PCI1)
+  //   CxlHostBridgeInfo[1] -> UID 0x20 (associated with PCI3)
+  PlatformRepo->CxlHostBridgeInfo[0].Token                 = CXL_HOST_BRIDGE_REFERENCE_TOKEN (0);
+  PlatformRepo->CxlHostBridgeInfo[0].Uid                   = 0x10;
+  PlatformRepo->CxlHostBridgeInfo[0].Version               = EFI_ACPI_6_4_CEDT_CXL_HOST_BRIDGE_STRUCTURE_CXL_VERSION_HB;
+  PlatformRepo->CxlHostBridgeInfo[0].ComponentRegisterBase = 0x5000000000ULL;
+
+  PlatformRepo->CxlHostBridgeInfo[1].Token                 = CXL_HOST_BRIDGE_REFERENCE_TOKEN (1);
+  PlatformRepo->CxlHostBridgeInfo[1].Uid                   = 0x20;
+  PlatformRepo->CxlHostBridgeInfo[1].Version               = EFI_ACPI_6_4_CEDT_CXL_HOST_BRIDGE_STRUCTURE_CXL_VERSION_HB;
+  PlatformRepo->CxlHostBridgeInfo[1].ComponentRegisterBase = 0x5000010000ULL;
+
+  PlatformRepo->CxlFixedMemoryWindowInfo[0].BaseHostPhysicalAddress         = 0x6000000000ULL;
+  PlatformRepo->CxlFixedMemoryWindowInfo[0].WindowSizeBytes                 = SIZE_1GB;
+  PlatformRepo->CxlFixedMemoryWindowInfo[0].NumberOfInterleaveWays          = 2;
+  PlatformRepo->CxlFixedMemoryWindowInfo[0].InterleaveArithmetic            =
+    EFI_ACPI_6_4_CEDT_CXL_FIXED_MEMORY_WINDOW_STRUCTURE_INTERLEAVE_ARITHMETIC_STANDARD_MODULO;
+  PlatformRepo->CxlFixedMemoryWindowInfo[0].HostBridgeInterleaveGranularity = 256;
+  PlatformRepo->CxlFixedMemoryWindowInfo[0].WindowRestrictions              =
+    EFI_ACPI_6_4_CEDT_CXL_FIXED_MEMORY_WINDOW_STRUCTURE_WINDOW_RESTRICTIONS_HOST_ONLY_COHERENT |
+    EFI_ACPI_6_4_CEDT_CXL_FIXED_MEMORY_WINDOW_STRUCTURE_WINDOW_RESTRICTIONS_VOLATILE;
+  PlatformRepo->CxlFixedMemoryWindowInfo[0].QtgId                     = 0;
+  PlatformRepo->CxlFixedMemoryWindowInfo[0].InterleaveTargetTokens[0] =
+    CXL_HOST_BRIDGE_REFERENCE_TOKEN (0);
+  PlatformRepo->CxlFixedMemoryWindowInfo[0].InterleaveTargetTokens[1] =
+    CXL_HOST_BRIDGE_REFERENCE_TOKEN (1);
+
+  // Setup PCIe/CXL root complexes:
+  //   PCI0 (seg 0) -> Standard PCIe, ProximityDomainNuma0 (DomainId = 10)
+  //   PCI1 (seg 1) -> CXL Host Bridge 0 (UID = 0x10), ProximityDomainCxl (DomainId = 12)
+  //   PCI2 (seg 2) -> Standard PCIe, CM_NULL_TOKEN (no _PXM emitted)
+  //   PCI3 (seg 3) -> CXL Host Bridge 1 (UID = 0x20), CM_NULL_TOKEN (no _PXM emitted)
   for (Index = 0; Index < PLAT_PCI_SEGMENTS; Index++) {
     PlatformRepo->PciAddressMapInfo[Index].SpaceCode   = 2; // PCI_SS_M32
     PlatformRepo->PciAddressMapInfo[Index].PciAddress  = 0x10000000ULL + (Index * 0x10000000ULL);
@@ -215,13 +255,23 @@ PopulateRepository (
       REFERENCE_TOKEN (PciAddressMapRef[Index]);
     PlatformRepo->PciConfigInfo[Index].InterruptMapToken     = CM_NULL_TOKEN;
     PlatformRepo->PciConfigInfo[Index].RootPortInfoToken     = CM_NULL_TOKEN;
+    PlatformRepo->PciConfigInfo[Index].ProximityDomainToken  = CM_NULL_TOKEN;
+    PlatformRepo->PciConfigInfo[Index].CxlHostBridgeToken    = CM_NULL_TOKEN;
   }
 
   PlatformRepo->PciConfigInfo[0].ProximityDomainToken =
     PROXIMITY_DOMAIN_REFERENCE_TOKEN (ProximityDomainNuma0);
+
   PlatformRepo->PciConfigInfo[1].ProximityDomainToken =
-    PROXIMITY_DOMAIN_REFERENCE_TOKEN (ProximityDomainNuma1);
+    PROXIMITY_DOMAIN_REFERENCE_TOKEN (ProximityDomainCxl);
+  PlatformRepo->PciConfigInfo[1].CxlHostBridgeToken =
+    CXL_HOST_BRIDGE_REFERENCE_TOKEN (0);
+
   PlatformRepo->PciConfigInfo[2].ProximityDomainToken = CM_NULL_TOKEN;
+
+  PlatformRepo->PciConfigInfo[3].ProximityDomainToken = CM_NULL_TOKEN;
+  PlatformRepo->PciConfigInfo[3].CxlHostBridgeToken   =
+    CXL_HOST_BRIDGE_REFERENCE_TOKEN (1);
 }
 
 STATIC
@@ -436,6 +486,41 @@ GetPciAddressMapInfo (
 
 EFI_STATUS
 EFIAPI
+GetCxlHostBridgeInfo (
+  IN  CONST EDKII_CONFIGURATION_MANAGER_PROTOCOL  *CONST  This,
+  IN  CONST CM_OBJECT_ID                                  CmObjectId,
+  IN  CONST CM_OBJECT_TOKEN                               Token,
+  IN  OUT   CM_OBJ_DESCRIPTOR                     *CONST  CmObject
+  )
+{
+  TEST_CM_PLATFORM_REPOSITORY_INFO  *PlatformRepo;
+  UINTN                             Index;
+
+  if ((This == NULL) || (CmObject == NULL)) {
+    ASSERT (This != NULL);
+    ASSERT (CmObject != NULL);
+    return EFI_INVALID_PARAMETER;
+  }
+
+  PlatformRepo = This->PlatRepoInfo;
+
+  for (Index = 0; Index < ARRAY_SIZE (PlatformRepo->CxlHostBridgeInfo); Index++) {
+    if (Token != PlatformRepo->CxlHostBridgeInfo[Index].Token) {
+      continue;
+    }
+
+    CmObject->ObjectId = CmObjectId;
+    CmObject->Size     = sizeof (PlatformRepo->CxlHostBridgeInfo[0]);
+    CmObject->Data     = (VOID *)&PlatformRepo->CxlHostBridgeInfo[Index];
+    CmObject->Count    = 1;
+    return EFI_SUCCESS;
+  }
+
+  return EFI_NOT_FOUND;
+}
+
+EFI_STATUS
+EFIAPI
 GetGicCInfo (
   IN  CONST EDKII_CONFIGURATION_MANAGER_PROTOCOL  *CONST  This,
   IN  CONST CM_OBJECT_ID                                  CmObjectId,
@@ -612,6 +697,27 @@ GetArchCommonNameSpaceObject (
                  This,
                  CmObjectId,
                  Token,
+                 CmObject
+                 );
+      break;
+    case EArchCommonObjCxlHostBridgeInfo:
+      Status = HandleCmObjectRefByToken (
+                 This,
+                 CmObjectId,
+                 PlatformRepo->CxlHostBridgeInfo,
+                 sizeof (PlatformRepo->CxlHostBridgeInfo),
+                 ARRAY_SIZE (PlatformRepo->CxlHostBridgeInfo),
+                 Token,
+                 GetCxlHostBridgeInfo,
+                 CmObject
+                 );
+      break;
+    case EArchCommonObjCxlFixedMemoryWindowInfo:
+      Status = HandleCmObject (
+                 CmObjectId,
+                 PlatformRepo->CxlFixedMemoryWindowInfo,
+                 sizeof (PlatformRepo->CxlFixedMemoryWindowInfo),
+                 ARRAY_SIZE (PlatformRepo->CxlFixedMemoryWindowInfo),
                  CmObject
                  );
       break;

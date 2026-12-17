@@ -31,9 +31,11 @@ typedef EFI_STATUS (*CM_OBJECT_HANDLER_PROC) (
 
 /** The number of ACPI tables to install
 */
-#define PLAT_ACPI_TABLE_COUNT  6
+#define PLAT_ACPI_TABLE_COUNT  7
 
-#define PLAT_PCI_SEGMENTS  3
+#define PLAT_PCI_SEGMENTS              4
+#define PLAT_CXL_HOST_BRIDGES          2
+#define PLAT_CXL_FIXED_MEMORY_WINDOWS  1
 
 // Two NUMA domains with CPU/memory + CXL
 typedef enum {
@@ -105,6 +107,10 @@ typedef struct PlatformRepositoryInfo {
   CM_ARCH_COMMON_PCI_CONFIG_SPACE_INFO                PciConfigInfo[PLAT_PCI_SEGMENTS];
   CM_ARCH_COMMON_PCI_ADDRESS_MAP_INFO                 PciAddressMapInfo[PLAT_PCI_SEGMENTS];
   CM_ARCH_COMMON_OBJ_REF                              PciAddressMapRef[PLAT_PCI_SEGMENTS];
+
+  // CXL Host Bridges and Fixed Memory Windows
+  CM_ARCH_COMMON_CXL_HOST_BRIDGE_INFO                 CxlHostBridgeInfo[PLAT_CXL_HOST_BRIDGES];
+  CM_ARCH_COMMON_CXL_FIXED_MEMORY_WINDOW_INFO         CxlFixedMemoryWindowInfo[PLAT_CXL_FIXED_MEMORY_WINDOWS];
 } TEST_CM_PLATFORM_REPOSITORY_INFO;
 
 #endif // CONFIGURATION_MANAGER_H
